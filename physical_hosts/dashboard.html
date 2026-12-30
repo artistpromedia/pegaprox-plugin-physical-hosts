@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  />
+  <title>Physical Hosts</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #101923;
+      --line: #314151;
+      --text: #e6edf5;
+      --quiet: #a7b7c8;
+      --green: #69dfc7;
+      --warn: #ffc16a;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #0b121b;
+      color: var(--text);
+      font:
+        14px/1.55 system-ui,
+        sans-serif;
+      margin: auto;
+      padding: clamp(12px, 3vw, 40px);
+      max-width: 1550px;
+      font-variant-numeric: tabular-nums;
+    }
+    header,
+    .bar,
+    .stats {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    small,
+    .muted,
+    th,
+    label {
+      color: var(--quiet);
+    }
+    small {
+      font-size: 12px;
+      display: block;
+    }
+    h1,
+    h2,
+    p {
+      margin: 0.3em 0;
+    }
+    h1 {
+      font-size: 28px;
+      letter-spacing: -1px;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    .stats {
+      margin: 22px 0;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+    }
+    .stats > div,
+    section,
+    dialog {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    strong {
+      font-size: 25px;
+    }
+    input,
+    button,
+    select {
+      font: inherit;
+      background: #192939;
+      color: var(--text);
+      border: 1px solid #405467;
+      border-radius: 7px;
+      padding: 8px 12px;
+      max-width: 100%;
+    }
+    button {
+      cursor: pointer;
+    }
+    button:hover,
+    button:focus-visible {
+      border-color: var(--green);
+    }
+    .primary {
+      background: var(--green);
+      color: #10272b;
+      font-weight: 700;
+    }
+    .link {
+      background: none;
+      color: var(--green);
+      padding: 0;
+      border: none;
+      text-align: left;
+      font-weight: 650;
+    }
+    section {
+      overflow: auto;
+      margin: 14px 0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      white-space: nowrap;
+    }
+    td,
+    th {
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--line);
+    }
+    th {
+      font-weight: 500;
+    }
+    tr:last-child td {
+      border: none;
+    }
+    .good {
+      color: var(--green);
+    }
+    .warn,
+    #error {
+      color: var(--warn);
+    }
+    .grid {
+      display: grid;
+      gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(min(285px, 100%), 1fr));
+    }
+    canvas {
+      width: 100%;
+      height: 105px;
+      display: block;
+      margin-top: 8px;
+    }
+    dialog {
+      color: inherit;
+      width: min(475px, 95vw);
+    }
+    dialog::backdrop {
+      background: #000a;
+    }
+    label {
+      display: block;
+      margin: 12px 0;
+    }
+    label input:not([type="checkbox"]),
+    label select {
+      display: block;
+      width: 100%;
+    }
+    [hidden] {
+      display: none !important;
+    }
+  </style>
+  <header>
+    <div>
+      <small>PEGAPROX &nbsp; / &nbsp; INFRASTRUCTURE</small>
+      <h1>Physical Hosts</h1>
+      <small id="stamp" role="status">Connecting…</small>
+    </div>
+    <div>
+      <button id="refresh">Refresh</button>
+      <button class="primary" id="enroll">Enroll host</button>
+    </div>
+  </header>
+  <p id="error" role="alert"></p>
+  <div id="stats" class="stats"></div>
+  <div id="tools" class="bar">
+    <input
+      id="search"
+      placeholder="Name, model, address or OS"
+      aria-label="Search hosts"
+      type="search"
+    /><select id="filter" aria-label="Filter hosts">
+      <option>All hosts</option>
+      <option>Alerts</option>
+      <option>Online</option>
+      <option>Unreachable</option>
+      <option>Stale</option>
+      <option>Pending</option>
+      <option>Maintenance</option>
+    </select>
+  </div>
+  <main></main>
+  <dialog>
+    <form>
+      <div class="bar">
+        <h2>Host settings</h2>
+        <button type="button" id="cancel">Cancel</button>
+      </div>
+      <label>Approved SSH target<select id="target"></select></label
+      ><label>Display name<input required maxlength="64" id="name" /></label>
+      <label><input type="checkbox" id="enabled" /> Collect metrics</label>
+      <label
+        ><input type="checkbox" id="maintenance" /> Maintenance · mute alerts
+        while polling</label
+      >
+      <h2>Alert thresholds</h2>
+      <div id="fields"></div>
+      <p id="problem" role="alert" class="warn"></p>
+      <button class="primary" type="submit">Save settings</button>
+    </form>
+  </dialog>
+  <script>
+    "use strict";
+    const $ = (s) => document.querySelector(s);
+    let fleet = [],
+      selected = "",
+      range = "24",
+      serial = 0,
+      loading = false;
+    function el(tag, text, cls) {
+      const e = document.createElement(tag);
+      if (text != null) e.textContent = text;
+      if (cls) e.className = cls;
+      return e;
+    }
+    function btn(label, fn, cls) {
+      const b = el("button", label, cls);
+      b.onclick = fn;
+      return b;
+    }
+    const pct = (n) => (n == null ? "—" : n.toFixed(1) + "%");
+    const gb = (n) => (n == null ? "—" : (n / 1073741824).toFixed(1) + " GiB");
+    const speed = (n) =>
+      n == null ? "—" : (n / 1048576).toFixed(2) + " MiB/s";
+    const when = (t) => (t ? new Date(t * 1000).toLocaleString() : "No sample");
+    function table(head, rows) {
+      const section = el("section"),
+        t = el("table"),
+        tr = t.insertRow();
+      for (const name of head) tr.append(el("th", name));
+      for (const row of rows) {
+        const r = t.insertRow();
+        for (const v of row) r.insertCell().append(v ?? "—");
+      }
+      section.append(t);
+      return section;
+    }
+    function both(a, b) {
+      let box = el("div");
+      box.append(a, el("small", b));
+      return box;
+    }
+    function state(h) {
+      return el(
+        "span",
+        h.state + (h.maintenance ? " · Maintenance" : ""),
+        h.state === "Online" ? "good" : "warn",
+      );
+    }
+    async function api(route, body) {
+      const opts = { cache: "no-store", signal: AbortSignal.timeout(12000) };
+      if (body)
+        Object.assign(opts, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Physical-Hosts": "1",
+          },
+          body: JSON.stringify(body),
+        });
+      const response = await fetch(new URL(route, location.href), opts);
+      if (!response.ok)
+        throw Error(
+          "Request failed (" +
+            response.status +
+            "). Check permissions and collector settings.",
+        );
+      return response.json();
+    }
+    function render() {
+      const main = $("main"),
+        s = $("#stats"),
+        id = ++serial;
+      main.replaceChildren();
+      s.replaceChildren();
+      const hosts = fleet.filter((h) => h.enabled);
+      for (const [n, v] of [
+        ["Enrolled", hosts.length],
+        ["Online", hosts.filter((h) => h.state === "Online").length],
+        ["Active alerts", hosts.reduce((a, h) => a + h.alerts.length, 0)],
+        ["Maintenance", hosts.filter((h) => h.maintenance).length],
+      ]) {
+        s.append(
+          both(el("strong", v, n === "Active alerts" && v ? "warn" : ""), n),
+        );
+      }
+      const h = hosts.find((x) => x.id === selected);
+      $("#tools").hidden = !!h;
+      if (h) {
+        detail(main, h, id);
+        return;
+      }
+      selected = "";
+      const query = $("#search").value.toLowerCase(),
+        filter = $("#filter").value;
+      const rows = hosts
+        .filter(
+          (x) =>
+            [x.name, x.address, x.os, x.model]
+              .join(" ")
+              .toLowerCase()
+              .includes(query) &&
+            (filter === "All hosts" ||
+              x.state === filter ||
+              (filter === "Maintenance" && x.maintenance) ||
+              (filter === "Alerts" && x.alerts.length)),
+        )
+        .map((x) => {
+          const live = x.state === "Online";
+          return [
+            both(
+              btn(
+                x.name,
+                () => {
+                  selected = x.id;
+                  render();
+                },
+                "link",
+              ),
+              x.model + " · " + x.address,
+            ),
+            both(state(x), when(x.at)),
+            live ? pct(x.cpu) : "—",
+            live ? both(pct(x.memory), gb(x.ram) + " total") : "—",
+            live ? both(pct(x.free), x.volumes.length + " volumes") : "—",
+            live && x.temp != null ? x.temp + " °C" : "—",
+            el("span", x.alerts.join(" · ") || "—", "warn"),
+            btn("Settings", () => edit(x)),
+          ];
+        });
+      main.append(
+        rows.length
+          ? table(
+              [
+                "Host",
+                "Status / last attempt",
+                "CPU",
+                "RAM used",
+                "Least free",
+                "Temp",
+                "Alerts",
+                "",
+              ],
+              rows,
+            )
+          : el(
+              "section",
+              hosts.length
+                ? "No matching hosts."
+                : "Enroll a host from the approved target list to start collecting metrics.",
+            ),
+      );
+    }
+    function detail(main, h, id) {
+      const bar = el("div", null, "bar");
+      bar.append(
+        btn("← Fleet", () => {
+          selected = "";
+          render();
+        }),
+        btn("Host settings", () => edit(h)),
+      );
+      main.append(
+        bar,
+        el("h2", h.name),
+        state(h),
+        el(
+          "p",
+          [h.model, h.address, h.os, when(h.at)].filter(Boolean).join(" · "),
+          "muted",
+        ),
+      );
+      if (h.alerts.length) main.append(el("p", h.alerts.join(" · "), "warn"));
+      if (h.state === "Online") {
+        main.append(
+          table(
+            [
+              "CPU",
+              "Load (1m)",
+              "Available RAM",
+              "Uptime",
+              "Receive / send",
+              "Security updates",
+            ],
+            [
+              [
+                pct(h.cpu) + " · " + h.cores + " cores",
+                h.load == null ? "—" : h.load.toFixed(2),
+                gb(h.available) + " / " + gb(h.ram),
+                Math.floor(h.uptime / 86400) +
+                  "d " +
+                  Math.floor((h.uptime % 86400) / 3600) +
+                  "h",
+                speed(h.rxRate) + " / " + speed(h.txRate),
+                h.updates ?? "Unknown",
+              ],
+            ],
+          ),
+        );
+        main.append(
+          el("h2", "Local volumes"),
+          table(
+            ["Mount", "Available", "Capacity", "Free"],
+            h.volumes.map((v) => [
+              v.path,
+              gb(v.free),
+              gb(v.size),
+              pct((100 * v.free) / v.size),
+            ]),
+          ),
+        );
+        const checks = [
+          ...Object.entries(h.services),
+          ...Object.entries(h.health),
+        ];
+        main.append(
+          el("h2", "Services and storage health"),
+          checks.length
+            ? table(["Check", "Result"], checks)
+            : el("p", "No checks reported.", "muted"),
+        );
+      }
+      const controls = el("div", null, "bar"),
+        select = el("select");
+      select.setAttribute("aria-label", "History range");
+      for (const [v, l] of [
+        ["1", "Last hour"],
+        ["24", "Last day"],
+        ["168", "Last week"],
+      ])
+        select.add(new Option(l, v));
+      select.value = range;
+      select.onchange = () => {
+        range = select.value;
+        render();
+      };
+      controls.append(el("h2", "History"), select);
+      const grid = el("div", "Loading…", "grid");
+      main.append(controls, grid);
+      api("history?id=" + encodeURIComponent(h.id) + "&hours=" + range)
+        .then(({ points }) => {
+          if (id !== serial) return;
+          grid.replaceChildren();
+          for (const [k, label, fmt] of [
+            ["cpu", "CPU", pct],
+            ["memory", "Memory used", pct],
+            ["free", "Least free space", pct],
+            ["temp", "Temperature", (v) => v + " °C"],
+            ["rxRate", "Receive", speed],
+            ["txRate", "Send", speed],
+          ]) {
+            const box = el("section"),
+              values = points.map((p) => p[k]).filter(Number.isFinite);
+            grid.append(box);
+            box.append(el("b", label));
+            if (!values.length) {
+              box.append(el("small", "No samples"));
+              continue;
+            }
+            const high = Math.max(...values),
+              max = fmt === pct ? 100 : Math.max(1, high);
+            box.append(
+              el(
+                "small",
+                "Peak " + fmt(high) + " · " + values.length + " samples",
+              ),
+            );
+            const canvas = el("canvas");
+            canvas.width = 720;
+            canvas.height = 210;
+            box.append(canvas);
+            const ctx = canvas.getContext("2d");
+            ctx.strokeStyle = ctx.fillStyle = "#69dfc7";
+            ctx.lineWidth = 3;
+            const end = points.at(-1).at,
+              span = Number(range) * 3600;
+            let last = 0;
+            ctx.beginPath();
+            for (const p of points) {
+              if (p[k] == null) {
+                last = 0;
+                continue;
+              }
+              const x = 716 * (1 - (end - p.at) / span) + 2,
+                y = 204 - (198 * p[k]) / max;
+              if (!last || p.at - last > 150) {
+                ctx.moveTo(x, y);
+                ctx.fillRect(x - 2, y - 2, 4, 4);
+              } else ctx.lineTo(x, y);
+              last = p.at;
+            }
+            ctx.stroke();
+            box.append(el("small", when(end - span) + " → " + when(end)));
+          }
+        })
+        .catch((e) => (grid.textContent = e.message));
+    }
+    const fields = {
+      cpu: "CPU high (%)",
+      memory: "Memory high (%)",
+      free: "Volume free below (%)",
+      temp: "Temperature high (°C)",
+    };
+    for (const [key, label] of Object.entries(fields)) {
+      const l = el("label", label),
+        input = el("input");
+      Object.assign(input, {
+        id: key,
+        type: "number",
+        min: 1,
+        max: key === "temp" ? 125 : 100,
+        required: true,
+        step: "any",
+      });
+      l.append(input);
+      $("#fields").append(l);
+    }
+    function edit(h) {
+      const target = $("#target");
+      target.replaceChildren();
+      for (const x of fleet.filter((x) => (h ? x.id === h.id : !x.enabled)))
+        target.add(new Option(x.id + " · " + x.address, x.id));
+      if (!target.length) {
+        $("#error").textContent =
+          "No unused target. Add an approved host in targets.json first.";
+        return;
+      }
+      target.onchange = () => {
+        const x = fleet.find((x) => x.id === target.value);
+        $("#name").value = x.name;
+        $("#enabled").checked = true;
+        $("#maintenance").checked = x.maintenance;
+        for (const k in fields) $("#" + k).value = x.limits[k];
+      };
+      target.onchange();
+      $("#problem").textContent = "";
+      $("dialog").showModal();
+    }
+    $("form").onsubmit = async (e) => {
+      e.preventDefault();
+      const limits = {};
+      for (const k in fields) limits[k] = Number($("#" + k).value);
+      try {
+        await api("configure", {
+          id: $("#target").value,
+          settings: {
+            name: $("#name").value.trim(),
+            enabled: $("#enabled").checked,
+            maintenance: $("#maintenance").checked,
+            limits,
+          },
+        });
+        $("dialog").close();
+        await refresh();
+      } catch (e) {
+        $("#problem").textContent = e.message;
+      }
+    };
+    async function refresh() {
+      if (loading) return;
+      loading = true;
+      try {
+        const data = await api("hosts");
+        fleet = data.hosts;
+        $("#stamp").textContent =
+          "Updated " + when(data.now) + " · Polling every minute";
+        $("#error").textContent = "";
+        render();
+      } catch (e) {
+        fleet = [];
+        serial++;
+        $("main").replaceChildren();
+        $("#stats").replaceChildren();
+        $("#stamp").textContent = "Disconnected";
+        $("#error").textContent = e.message;
+      } finally {
+        loading = false;
+      }
+    }
+    $("#refresh").onclick = refresh;
+    $("#cancel").onclick = () => $("dialog").close();
+    $("#enroll").onclick = () => edit();
+    $("#search").oninput = render;
+    $("#filter").onchange = render;
+    refresh();
+    setInterval(() => {
+      if (!document.hidden && !$("dialog").open) refresh();
+    }, 30000);
+  </script>
+</html>

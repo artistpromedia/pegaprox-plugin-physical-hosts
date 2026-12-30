@@ -1,0 +1,9 @@
+{
+  "id": "physical_hosts",
+  "name": "Physical Hosts",
+  "version": "1.0.0-rc.1",
+  "author": "artistpro",
+  "description": "Read-only fleet telemetry, storage health, history and alerts for physical machines.",
+  "has_frontend": true,
+  "frontend_route": "ui"
+}

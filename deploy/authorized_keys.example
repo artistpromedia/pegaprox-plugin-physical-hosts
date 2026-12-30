@@ -1,0 +1,1 @@
+restrict,command="/usr/bin/python3 -I -B /usr/local/libexec/physical-hosts-probe.py" ssh-ed25519 REPLACE_WITH_MONITOR_PUBLIC_KEY

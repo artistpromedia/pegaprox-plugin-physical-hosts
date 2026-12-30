@@ -1,0 +1,88 @@
+--- a/web/src/tables.js
++++ b/web/src/tables.js
+@@ -3170,6 +3170,40 @@
+             const [tick, setTick] = useState(0);
+             const seq = useRef(0);
+             // another filter or order starts on the first page
++            // Physical devices stay outside VM selection, totals and bulk actions.
++            const [machines, setMachines] = useState([]);
++            useEffect(() => {
++                let live = true, busy = false;
++                async function pollPhysical() {
++                    if (busy) return;
++                    busy = true;
++                    try {
++                        const res = await authFetch(API_URL + '/plugins/physical_hosts/api/hosts', {cache: 'no-store'});
++                        const result = res.ok ? await res.json() : {};
++                        if (live) setMachines(Array.isArray(result.hosts) ? result.hosts : []);
++                    } catch {
++                        if (live) setMachines([]);
++                    } finally { busy = false; }
++                }
++                pollPhysical();
++                const timer = setInterval(pollPhysical, 30000);
++                return () => { live = false; clearInterval(timer); };
++            }, []);
++            const machineRows = machines.filter(h => h.enabled && !view.page && !view.type && !view.tag && !view.cluster
++                && (!view.status || (h.state === 'Online' ? 'running' : 'other') === view.status)
++                && [h.name, h.address, h.model, 'physical'].some(v => String(v).toLowerCase().includes((view.q || '').trim().toLowerCase()))
++            ).map(h => {
++                const online = h.state === 'Online';
++                const disk = online && h.volumes?.[0];
++                return <tr key={'physical-' + h.id} data-physical-host={h.id} style={{background:'rgba(40,180,170,.08)'}}>
++                    {acts && <td />}
++                    {['HW', h.name, 'Physical', h.model, h.maintenance ? h.state + ' · Maintenance' : h.state,
++                        online ? h.cpu + '%' : '—', online ? formatBytes(h.ram-h.available) + ' / ' + formatBytes(h.ram) : '—',
++                        disk ? formatBytes(disk.free) + ' free' : '—', online ? allGuestsUptime(h.uptime) : '—',
++                        h.address, h.alerts?.length ? h.alerts.join(' · ') : online && h.temp != null ? h.temp + ' °C' : '—'
++                    ].map((value, i) => <td key={i} style={{padding:'8px 12px'}}>{value}</td>)}
++                </tr>;
++            });
+             const refine = (patch) => setView(v => ({ ...v, ...patch, page: 0 }));
+             const keyOf = (g) => `${g.cluster_id}:${g.vmid}`;
+ 
+@@ -3389,7 +3423,7 @@
+                 {syntaxError && <div data-all-guests-syntax-error className="text-sm text-red-400 p-3">{searchSyntaxMessage(t, syntaxError)}</div>}
+                 {!data && !syntaxError && <div className="text-sm text-gray-500 p-3">{t('loading')}</div>}
+                 {data && data.failed && <div data-all-guests-failed className="text-sm text-amber-400 p-3">{t('allGuestsFailed')}</div>}
+-                {data && !data.failed && rows.length === 0 && (
++                {data && !data.failed && rows.length === 0 && !machineRows.length && (
+                     <div data-all-guests-empty className="text-sm text-gray-400 p-3">{data.count ? t('allGuestsNoMatch') : t('allGuestsEmpty')}</div>
+                 )}
+             </>);
+@@ -3446,7 +3480,7 @@
+                             </>)}
+                         </div>
+                         {notes}
+-                        {rows.length > 0 && (
++                        {(rows.length > 0 || machineRows.length > 0) && (
+                             <table className="corp-datagrid corp-datagrid-striped">
+                                 <thead>
+                                     <tr>
+@@ -3460,6 +3494,7 @@
+                                     </tr>
+                                 </thead>
+                                 <tbody>
++                                    {machineRows}
+                                     {rows.map(g => (
+                                         <tr key={keyOf(g)} data-all-guests-row={keyOf(g)} className={picked[keyOf(g)] ? 'corp-row-selected' : ''}>
+                                             {acts && <td>{pickBox(g)}</td>}
+@@ -3538,7 +3573,7 @@
+                     )}
+                     <div className="bg-proxmox-card border border-proxmox-border rounded-xl overflow-hidden">
+                         {notes}
+-                        {rows.length > 0 && (
++                        {(rows.length > 0 || machineRows.length > 0) && (
+                             <div className="overflow-x-auto">
+                                 <table className="w-full">
+                                     <thead className="bg-proxmox-dark/50">
+@@ -3553,7 +3588,8 @@
+                                         </tr>
+                                     </thead>
+                                     <tbody className="divide-y divide-proxmox-border/50">
+-                                        {rows.map(g => (
++                                        {machineRows}
++                                    {rows.map(g => (
+                                             <tr key={keyOf(g)} data-all-guests-row={keyOf(g)}
+                                                 className={`${picked[keyOf(g)] ? 'bg-proxmox-orange/10' : ''} hover:bg-proxmox-hover/50 transition-colors`}>
+                                                 {acts && <td className="px-3 py-2">{pickBox(g)}</td>}

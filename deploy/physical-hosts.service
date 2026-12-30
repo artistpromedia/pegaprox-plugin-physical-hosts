@@ -1,0 +1,18 @@
+[Unit]
+Description=Physical Hosts read-only sample cycle
+After=network-online.target
+[Service]
+Type=oneshot
+User=phmon
+Group=phmon
+ExecStart=/usr/bin/python3 -I -B /opt/physical-hosts/poll.py
+UMask=0027
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/physical-hosts/data
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TimeoutStartSec=55
+Nice=10
